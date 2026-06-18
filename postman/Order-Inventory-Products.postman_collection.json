@@ -1,0 +1,705 @@
+{
+  "info": {
+    "_postman_id": "b2c3d4e5-products-order-inventory",
+    "name": "Order & Inventory — Products API",
+    "description": "Product management endpoints for the Order & Inventory Management System.\n\n## Base URL\nDefault: `http://localhost:3000`\n\n## Authentication\n| Endpoint | Auth |\n|----------|------|\n| POST /api/products | Required (JWT) |\n| PUT /api/products/:id | Required (JWT) |\n| DELETE /api/products/:id | Required (JWT) |\n| GET /api/products | Optional |\n| GET /api/products/:id | Optional |\n\n## Recommended flow\n1. Run **Login** from the Auth collection (or use **Login** in this collection's Setup folder) to set `accessToken`.\n2. **Create Product** — saves `productId` automatically.\n3. **List Products** / **Get Product by ID** — no auth required.\n4. **Update Product** — requires Bearer token.\n5. **Delete Product** — soft delete; product remains retrievable by ID.\n\n## Product error codes\n| Code | Description |\n|------|-------------|\n| PROD_001 | Product not found |\n| PROD_002 | Product already deleted |\n| PROD_003 | Duplicate SKU |\n| PROD_004 | Invalid price (must be > 0) |\n| PROD_005 | Invalid stock quantity (must be >= 0) |\n| PROD_006 | Cannot hard delete (reserved) |\n\n## Soft delete behavior\n- List/search excludes `isDeleted: true` products.\n- Get by ID returns soft-deleted products.\n- PUT allows updates on soft-deleted products.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000",
+      "type": "string"
+    },
+    {
+      "key": "accessToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "productId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "userEmail",
+      "value": "user@example.com",
+      "type": "string"
+    },
+    {
+      "key": "userPassword",
+      "value": "Password1!",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Setup",
+      "description": "Authenticate before running protected product endpoints.",
+      "item": [
+        {
+          "name": "Login (get access token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.collectionVariables.set('accessToken', body.accessToken);",
+                  "    pm.test('Login successful', () => {",
+                  "        pm.expect(body.success).to.be.true;",
+                  "        pm.expect(body.accessToken).to.be.a('string');",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"{{userPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "login"]
+            },
+            "description": "Login to obtain an access token for protected product endpoints.\n\nIf you already have the Auth collection, you can skip this — both collections share the same `accessToken` variable when imported into the same workspace."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Products",
+      "description": "CRUD operations with soft delete, filtering, and pagination.",
+      "item": [
+        {
+          "name": "Create Product",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.collectionVariables.set('productId', body.data.id);",
+                  "    pm.test('Product created', () => {",
+                  "        pm.expect(body.success).to.be.true;",
+                  "        pm.expect(body.data.id).to.be.a('string');",
+                  "        pm.expect(body.data.sku).to.eql('PRD-001');",
+                  "        pm.expect(body.data.isDeleted).to.be.false;",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"PRD-001\",\n  \"name\": \"Laptop\",\n  \"price\": 999.99,\n  \"stockQuantity\": 50\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/products",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products"]
+            },
+            "description": "Create a new product.\n\n### Request body\n| Field | Type | Required | Rules |\n|-------|------|----------|-------|\n| sku | string | Yes | Alphanumeric + hyphens, unique, max 50 |\n| name | string | Yes | 3–200 characters |\n| price | number | Yes | Must be > 0 |\n| stockQuantity | number | No | Integer >= 0, default 0 |\n\n### Success — 201 Created\n```json\n{\n  \"success\": true,\n  \"data\": {\n    \"id\": \"uuid\",\n    \"sku\": \"PRD-001\",\n    \"name\": \"Laptop\",\n    \"price\": 999.99,\n    \"stockQuantity\": 50,\n    \"isDeleted\": false,\n    \"createdAt\": \"...\",\n    \"updatedAt\": \"...\"\n  }\n}\n```\n\n### Errors\n- **400** — Validation error\n- **401** — Unauthorized\n- **409** — Duplicate SKU (`PROD_003`)\n- **500** — Server error"
+          },
+          "response": [
+            {
+              "name": "201 Created",
+              "status": "Created",
+              "code": 201,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"id\": \"530bbb96-750b-4a77-89e1-9b9f24ce93f5\",\n    \"sku\": \"PRD-001\",\n    \"name\": \"Laptop\",\n    \"price\": 999.99,\n    \"stockQuantity\": 50,\n    \"isDeleted\": false,\n    \"createdAt\": \"2026-06-17T21:37:08.630Z\",\n    \"updatedAt\": \"2026-06-17T21:37:08.630Z\"\n  }\n}"
+            },
+            {
+              "name": "409 Duplicate SKU",
+              "status": "Conflict",
+              "code": 409,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": false,\n  \"message\": \"SKU already exists\",\n  \"error\": {\n    \"code\": \"PROD_003\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "List Products",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test('List returned paginated data', () => {",
+                  "        pm.expect(body.success).to.be.true;",
+                  "        pm.expect(body.data.items).to.be.an('array');",
+                  "        pm.expect(body.data.pagination).to.have.property('page');",
+                  "        pm.expect(body.data.pagination).to.have.property('totalItems');",
+                  "        pm.expect(body.data.pagination).to.have.property('hasNext');",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products?page=1&limit=10&search=&sortBy=createdAt&sortOrder=desc",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products"],
+              "query": [
+                { "key": "page", "value": "1", "description": "Page number (default: 1)" },
+                { "key": "limit", "value": "10", "description": "Items per page (default: 10, max: 100)" },
+                { "key": "search", "value": "", "description": "Search by name or SKU" },
+                { "key": "minPrice", "value": "", "description": "Minimum price filter", "disabled": true },
+                { "key": "maxPrice", "value": "", "description": "Maximum price filter", "disabled": true },
+                { "key": "inStock", "value": "true", "description": "Filter in-stock (stockQuantity > 0)", "disabled": true },
+                { "key": "sortBy", "value": "createdAt", "description": "name | price | stockQuantity | createdAt" },
+                { "key": "sortOrder", "value": "desc", "description": "asc | desc" }
+              ]
+            },
+            "description": "List all active products (excludes soft-deleted).\n\n**Authentication:** Optional — works with or without JWT.\n\n### Query parameters\n| Param | Type | Default | Rules |\n|-------|------|---------|-------|\n| page | number | 1 | Positive integer |\n| limit | number | 10 | Positive integer, max 100 |\n| search | string | — | Filter by name or SKU |\n| minPrice | number | — | Positive number |\n| maxPrice | number | — | Positive number, >= minPrice |\n| inStock | boolean | — | `true` = stock > 0, `false` = stock = 0 |\n| sortBy | string | createdAt | name, price, stockQuantity, createdAt |\n| sortOrder | string | asc | asc, desc |\n\n### Success — 200 OK\n```json\n{\n  \"success\": true,\n  \"data\": {\n    \"items\": [ /* products */ ],\n    \"pagination\": {\n      \"page\": 1,\n      \"limit\": 10,\n      \"totalItems\": 5,\n      \"totalPages\": 1,\n      \"hasNext\": false,\n      \"hasPrev\": false\n    }\n  }\n}\n```"
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"items\": [\n      {\n        \"id\": \"530bbb96-750b-4a77-89e1-9b9f24ce93f5\",\n        \"sku\": \"PRD-001\",\n        \"name\": \"Laptop\",\n        \"price\": 999.99,\n        \"stockQuantity\": 50,\n        \"isDeleted\": false,\n        \"createdAt\": \"2026-06-17T21:37:08.630Z\",\n        \"updatedAt\": \"2026-06-17T21:37:08.630Z\"\n      }\n    ],\n    \"pagination\": {\n      \"page\": 1,\n      \"limit\": 10,\n      \"totalItems\": 1,\n      \"totalPages\": 1,\n      \"hasNext\": false,\n      \"hasPrev\": false\n    }\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "List Products (filtered)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products?page=1&limit=10&search=Laptop&minPrice=10&maxPrice=1500&inStock=true&sortBy=price&sortOrder=asc",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "10" },
+                { "key": "search", "value": "Laptop" },
+                { "key": "minPrice", "value": "10" },
+                { "key": "maxPrice", "value": "1500" },
+                { "key": "inStock", "value": "true" },
+                { "key": "sortBy", "value": "price" },
+                { "key": "sortOrder", "value": "asc" }
+              ]
+            },
+            "description": "Example with all filters enabled: search, price range, in-stock, and sorting."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Product by ID",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test('Product retrieved', () => {",
+                  "        pm.expect(body.success).to.be.true;",
+                  "        pm.expect(body.data.id).to.eql(pm.collectionVariables.get('productId'));",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/{{productId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products", "{{productId}}"]
+            },
+            "description": "Get a single product by UUID.\n\n**Authentication:** Optional.\n\nReturns the product even if soft-deleted (`isDeleted: true`).\n\n### Success — 200 OK\n```json\n{\n  \"success\": true,\n  \"data\": { /* full product */ }\n}\n```\n\n### Errors\n- **404** — Product not found (`PROD_001`)\n- **500** — Server error"
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"id\": \"530bbb96-750b-4a77-89e1-9b9f24ce93f5\",\n    \"sku\": \"PRD-001\",\n    \"name\": \"Laptop\",\n    \"price\": 999.99,\n    \"stockQuantity\": 50,\n    \"isDeleted\": false,\n    \"createdAt\": \"2026-06-17T21:37:08.630Z\",\n    \"updatedAt\": \"2026-06-17T21:37:08.630Z\"\n  }\n}"
+            },
+            {
+              "name": "404 Not Found",
+              "status": "Not Found",
+              "code": 404,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": false,\n  \"message\": \"Product not found\",\n  \"error\": {\n    \"code\": \"PROD_001\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Update Product (price)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test('Price updated', () => {",
+                  "        pm.expect(body.success).to.be.true;",
+                  "        pm.expect(body.data.price).to.eql(1099.99);",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"price\": 1099.99\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/products/{{productId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products", "{{productId}}"]
+            },
+            "description": "Update product price only.\n\n### Request body (at least one required)\n| Field | Type | Rules |\n|-------|------|-------|\n| price | number | Optional, must be > 0 |\n| stockQuantity | number | Optional, integer >= 0 |\n\n### Success — 200 OK\n\n### Errors\n- **400** — Validation error\n- **401** — Unauthorized\n- **404** — Product not found (`PROD_001`)\n- **500** — Server error"
+          },
+          "response": []
+        },
+        {
+          "name": "Update Product (stock)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"stockQuantity\": 45\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/products/{{productId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products", "{{productId}}"]
+            },
+            "description": "Update product stock quantity only."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Product (price + stock)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"price\": 1049.99,\n  \"stockQuantity\": 40\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/products/{{productId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products", "{{productId}}"]
+            },
+            "description": "Update both price and stock in a single request."
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Product (soft delete)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test('Product soft deleted', () => {",
+                  "        pm.expect(body.success).to.be.true;",
+                  "        pm.expect(body.data.isDeleted).to.be.true;",
+                  "        pm.expect(body.data.id).to.eql(pm.collectionVariables.get('productId'));",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/{{productId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products", "{{productId}}"]
+            },
+            "description": "Soft delete a product (sets `isDeleted: true`).\n\nProduct with historical orders can still be soft-deleted.\n\n### Success — 200 OK\n```json\n{\n  \"success\": true,\n  \"message\": \"Product deleted successfully\",\n  \"data\": {\n    \"id\": \"uuid\",\n    \"isDeleted\": true\n  }\n}\n```\n\n### Errors\n- **401** — Unauthorized\n- **404** — Product not found (`PROD_001`)\n- **409** — Already deleted (`PROD_002`)\n- **500** — Server error"
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Product deleted successfully\",\n  \"data\": {\n    \"id\": \"530bbb96-750b-4a77-89e1-9b9f24ce93f5\",\n    \"isDeleted\": true\n  }\n}"
+            },
+            {
+              "name": "409 Already Deleted",
+              "status": "Conflict",
+              "code": 409,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": false,\n  \"message\": \"Product is already deleted\",\n  \"error\": {\n    \"code\": \"PROD_002\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get Soft-Deleted Product",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test('Soft-deleted product still accessible', () => {",
+                  "        pm.expect(body.data.isDeleted).to.be.true;",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/{{productId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products", "{{productId}}"]
+            },
+            "description": "Verify that soft-deleted products are still retrievable by ID (for order history reference)."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Sample Data",
+      "description": "Pre-configured requests matching the task sample products. Change SKU for each create.",
+      "item": [
+        {
+          "name": "Create — PRD-002 Wireless Mouse",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"PRD-002\",\n  \"name\": \"Wireless Mouse\",\n  \"price\": 29.99,\n  \"stockQuantity\": 100\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/products",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create — PRD-003 USB-C Cable",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"PRD-003\",\n  \"name\": \"USB-C Cable\",\n  \"price\": 15.99,\n  \"stockQuantity\": 200\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/products",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create — PRD-004 Mechanical Keyboard",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"PRD-004\",\n  \"name\": \"Mechanical Keyboard\",\n  \"price\": 89.99,\n  \"stockQuantity\": 30\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/products",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create — PRD-005 Monitor 27 inch",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"PRD-005\",\n  \"name\": \"Monitor 27 inch\",\n  \"price\": 299.99,\n  \"stockQuantity\": 15\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/products",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products"]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Error Cases",
+      "description": "Validation and auth error scenarios.",
+      "item": [
+        {
+          "name": "Create — Invalid price (400)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"PRD-INVALID\",\n  \"name\": \"Bad Product\",\n  \"price\": -10,\n  \"stockQuantity\": 5\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/products",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products"]
+            },
+            "description": "Expect **400** — price must be > 0."
+          },
+          "response": []
+        },
+        {
+          "name": "Update — No fields (400)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+            },
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/products/{{productId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products", "{{productId}}"]
+            },
+            "description": "Expect **400** — at least one of price or stockQuantity required."
+          },
+          "response": []
+        },
+        {
+          "name": "Create — No auth (401)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"PRD-NOAUTH\",\n  \"name\": \"Unauthorized Product\",\n  \"price\": 9.99\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/products",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products"]
+            },
+            "description": "Expect **401** — missing authorization header (`AUTH_009`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get — Invalid UUID (400)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/not-a-uuid",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products", "not-a-uuid"]
+            },
+            "description": "Expect **400** — invalid product ID format."
+          },
+          "response": []
+        },
+        {
+          "name": "List — Invalid query (400)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products?page=0&limit=200",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products"],
+              "query": [
+                { "key": "page", "value": "0" },
+                { "key": "limit", "value": "200" }
+              ]
+            },
+            "description": "Expect **400** — page must be positive, limit max 100."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+const express_1 = require("express");
+const validate_middleware_1 = require("../../middleware/validate.middleware");
+const auth_middleware_1 = require("../auth/middleware/auth.middleware");
+const product_controller_1 = require("./controllers/product.controller");
+const product_validation_1 = require("./validations/product.validation");
+const productRouter = (0, express_1.Router)();
+productRouter.post('/api/products', auth_middleware_1.authGuard, (0, validate_middleware_1.validate)(product_validation_1.createProductSchema), product_controller_1.productController.create.bind(product_controller_1.productController));
+productRouter.get('/api/products', auth_middleware_1.optionalAuth, (0, validate_middleware_1.validate)(product_validation_1.listProductsQuerySchema, 'query'), product_controller_1.productController.list.bind(product_controller_1.productController));
+productRouter.get('/api/products/:id', auth_middleware_1.optionalAuth, (0, validate_middleware_1.validate)(product_validation_1.productIdParamSchema, 'params'), product_controller_1.productController.getById.bind(product_controller_1.productController));
+productRouter.put('/api/products/:id', auth_middleware_1.authGuard, (0, validate_middleware_1.validate)(product_validation_1.productIdParamSchema, 'params'), (0, validate_middleware_1.validate)(product_validation_1.updateProductSchema), product_controller_1.productController.update.bind(product_controller_1.productController));
+productRouter.delete('/api/products/:id', auth_middleware_1.authGuard, (0, validate_middleware_1.validate)(product_validation_1.productIdParamSchema, 'params'), product_controller_1.productController.delete.bind(product_controller_1.productController));
+exports.default = productRouter;

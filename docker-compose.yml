@@ -1,0 +1,131 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: order-inventory-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: order_inventory_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d order_inventory_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - order-inventory-network
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: order-inventory-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    networks:
+      - order-inventory-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: order-inventory-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - order-inventory-network
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: order-inventory-app
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      APP_NAME: Order & Inventory Management System
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/order_inventory_db?schema=public
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      RABBITMQ_PREFETCH_COUNT: 10
+      RABBITMQ_MAX_RETRIES: 3
+      RABBITMQ_RETRY_DELAY_MS: 1000
+      RABBITMQ_CONNECTION_RETRY_MAX: 10
+      RABBITMQ_CONNECTION_RETRY_DELAY_MS: 1000
+      QUEUE_ORDER: order_queue
+      QUEUE_ORDER_PROCESSING: order_queue
+      QUEUE_INVENTORY_UPDATE: inventory.update
+      QUEUE_NOTIFICATION: notification.send
+      QUEUE_EMAIL: email_queue
+      QUEUE_PDF: pdf_queue
+      QUEUE_DLQ: dead.letter
+      RABBITMQ_BACKOFF_FACTOR: 2
+      RABBITMQ_MAX_RETRY_DELAY_MS: 30000
+      JWT_ACCESS_SECRET: dev-access-secret-change-in-production
+      JWT_REFRESH_SECRET: dev-refresh-secret-change-in-production
+      JWT_ACCESS_EXPIRY: 15m
+      JWT_REFRESH_EXPIRY: 7d
+      RATE_LIMIT_WINDOW_MS: 60000
+      RATE_LIMIT_MAX_REQUESTS: 100
+      RATE_LIMIT_ENABLED: "true"
+      RATE_LIMIT_STORE: redis
+      REDIS_URL: redis://redis:6379
+      IDEMPOTENCY_KEY_TTL: 86400
+      IDEMPOTENCY_ENABLED: "true"
+      ORDER_RATE_LIMIT_WINDOW_MS: 60000
+      ORDER_RATE_LIMIT_MAX_REQUESTS: 100
+      LOG_LEVEL: debug
+      LOG_FILE_PATH: logs/app.log
+      LOG_MAX_SIZE: 20m
+      LOG_MAX_FILES: 14d
+    volumes:
+      - ./logs:/app/logs
+      - ./src:/app/src:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks:
+      - order-inventory-network
+
+volumes:
+  postgres_data:
+  rabbitmq_data:
+  redis_data:
+
+networks:
+  order-inventory-network:
+    driver: bridge

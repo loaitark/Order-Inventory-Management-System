@@ -1,0 +1,932 @@
+{
+  "info": {
+    "_postman_id": "c3d4e5f6-orders-order-inventory",
+    "name": "Order & Inventory — Orders API",
+    "description": "Order processing endpoints for the Order & Inventory Management System.\n\n## Base URL\nDefault: `http://localhost:3000`\n\n## Authentication\nAll order endpoints require a valid JWT Bearer token.\n\n## Idempotency\n`POST /api/orders` requires the `x-idempotency-key` header. Duplicate requests with the same key return the cached response (HTTP 200).\n\n## Rate limiting\n`POST /api/orders` is limited to **100 requests / minute / user** (configurable via `ORDER_RATE_LIMIT_MAX_REQUESTS`).\n\n## Recommended flow\n1. Run **Login** in the Setup folder (or use the Auth collection) to set `accessToken`.\n2. Run **Create Product** to set `productId` with available stock.\n3. Run **Create Order** — deducts stock, queues email/PDF jobs, saves `orderId`.\n4. Run **List Orders** or **Get Order by ID** to verify.\n5. Run **Update Order Status** to complete or cancel (cancellation restores stock).\n\n## Order error codes\n| Code | Description |\n|------|-------------|\n| ORD_001 | Insufficient stock |\n| ORD_002 | Product not found |\n| ORD_003 | Order not found |\n| ORD_004 | Invalid status transition |\n| ORD_005 | Duplicate order (idempotency) |\n| ORD_006 | Stock conflict (race condition) |\n| ORD_007 | Invalid items |\n| ORD_008 | Missing idempotency key |",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000",
+      "type": "string"
+    },
+    {
+      "key": "accessToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "productId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "orderId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "idempotencyKey",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "userEmail",
+      "value": "user@example.com",
+      "type": "string"
+    },
+    {
+      "key": "userPassword",
+      "value": "Password1!",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Setup",
+      "description": "Authenticate and create a product with stock before placing orders.",
+      "item": [
+        {
+          "name": "Login (get access token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.collectionVariables.set('accessToken', body.accessToken);",
+                  "    pm.environment.set('accessToken', body.accessToken);",
+                  "    pm.test('Login successful', () => {",
+                  "        pm.expect(body.success).to.be.true;",
+                  "        pm.expect(body.accessToken).to.be.a('string');",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"{{userPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "login"]
+            },
+            "description": "Login to obtain an access token. Shares `accessToken` with Auth and Products collections when using the Local Development environment."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Product (for order items)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "const sku = 'ORD-SKU-' + Date.now();",
+                  "pm.collectionVariables.set('setupSku', sku);"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.collectionVariables.set('productId', body.data.id);",
+                  "    pm.environment.set('productId', body.data.id);",
+                  "    pm.test('Product created for orders', () => {",
+                  "        pm.expect(body.success).to.be.true;",
+                  "        pm.expect(body.data.stockQuantity).to.be.above(0);",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"{{setupSku}}\",\n  \"name\": \"Order Test Laptop\",\n  \"price\": 49.99,\n  \"stockQuantity\": 50\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/products",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products"]
+            },
+            "description": "Creates a product with stock so order endpoints can be exercised. Saves `productId` automatically."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Orders",
+      "description": "Create, list, retrieve, and update orders with inventory deduction.",
+      "item": [
+        {
+          "name": "Create Order",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "const key = pm.variables.replaceIn('{{$guid}}');",
+                  "pm.collectionVariables.set('idempotencyKey', key);",
+                  "pm.environment.set('idempotencyKey', key);"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.collectionVariables.set('orderId', body.data.id);",
+                  "    pm.environment.set('orderId', body.data.id);",
+                  "    pm.test('Order created', () => {",
+                  "        pm.expect(body.success).to.be.true;",
+                  "        pm.expect(body.data.status).to.eql('PENDING');",
+                  "        pm.expect(body.data.items).to.be.an('array').that.is.not.empty;",
+                  "        pm.expect(body.data.totalAmount).to.be.a('number');",
+                  "    });",
+                  "    pm.test('Rate limit headers present', () => {",
+                  "        pm.response.to.have.header('RateLimit-Limit');",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-idempotency-key",
+                "value": "{{idempotencyKey}}",
+                "description": "Required — unique per order attempt"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": \"{{productId}}\",\n      \"quantity\": 2\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders"]
+            },
+            "description": "Create a new order with inventory deduction in a single database transaction.\n\n### Headers\n| Header | Required | Description |\n|--------|----------|-------------|\n| Authorization | Yes | Bearer JWT |\n| x-idempotency-key | Yes | Unique string per request |\n\n### Request body\n| Field | Type | Required | Rules |\n|-------|------|----------|-------|\n| items | array | Yes | Min 1 item |\n| items[].productId | uuid | Yes | Must exist and have stock |\n| items[].quantity | integer | Yes | Must be > 0 |\n\n### Success — 201 Created\n```json\n{\n  \"success\": true,\n  \"data\": {\n    \"id\": \"uuid\",\n    \"userId\": \"uuid\",\n    \"status\": \"PENDING\",\n    \"totalAmount\": 99.98,\n    \"items\": [\n      {\n        \"productId\": \"uuid\",\n        \"quantity\": 2,\n        \"priceAtPurchase\": 49.99\n      }\n    ],\n    \"createdAt\": \"...\"\n  }\n}\n```\n\n### Errors\n- **400** — Validation error / missing idempotency key (`ORD_008`)\n- **401** — Unauthorized\n- **409** — Insufficient stock (`ORD_001`) or stock conflict (`ORD_006`)\n- **429** — Rate limit exceeded\n- **500** — Server error"
+          },
+          "response": [
+            {
+              "name": "201 Created",
+              "status": "Created",
+              "code": 201,
+              "header": [
+                { "key": "Content-Type", "value": "application/json" },
+                { "key": "RateLimit-Limit", "value": "100" },
+                { "key": "RateLimit-Remaining", "value": "99" }
+              ],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\",\n    \"userId\": \"5b988d49-cc5b-40ab-b9cb-1c09e047da51\",\n    \"status\": \"PENDING\",\n    \"totalAmount\": 99.98,\n    \"items\": [\n      {\n        \"productId\": \"530bbb96-750b-4a77-89e1-9b9f24ce93f5\",\n        \"quantity\": 2,\n        \"priceAtPurchase\": 49.99\n      }\n    ],\n    \"createdAt\": \"2026-06-18T07:00:00.000Z\"\n  }\n}"
+            },
+            {
+              "name": "409 Insufficient Stock",
+              "status": "Conflict",
+              "code": 409,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": false,\n  \"message\": \"Insufficient stock for one or more products\",\n  \"error\": {\n    \"code\": \"ORD_001\",\n    \"details\": {\n      \"items\": [\n        {\n          \"productId\": \"530bbb96-750b-4a77-89e1-9b9f24ce93f5\",\n          \"requested\": 100,\n          \"available\": 5\n        }\n      ]\n    }\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Create Order (Idempotent Replay)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test('Idempotent replay returns cached order', () => {",
+                  "        pm.expect(body.success).to.be.true;",
+                  "        pm.expect(body.data.id).to.eql(pm.collectionVariables.get('orderId'));",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-idempotency-key",
+                "value": "{{idempotencyKey}}",
+                "description": "Same key as Create Order — returns cached response"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": \"{{productId}}\",\n      \"quantity\": 2\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders"]
+            },
+            "description": "Replays the previous **Create Order** request using the same `x-idempotency-key`. Returns HTTP **200** with the cached order — no duplicate order is created and stock is not deducted again.\n\nRun **Create Order** first so `idempotencyKey` and `orderId` are set."
+          },
+          "response": [
+            {
+              "name": "200 Cached Response",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\",\n    \"userId\": \"5b988d49-cc5b-40ab-b9cb-1c09e047da51\",\n    \"status\": \"PENDING\",\n    \"totalAmount\": 99.98,\n    \"items\": [\n      {\n        \"productId\": \"530bbb96-750b-4a77-89e1-9b9f24ce93f5\",\n        \"quantity\": 2,\n        \"priceAtPurchase\": 49.99\n      }\n    ],\n    \"createdAt\": \"2026-06-18T07:00:00.000Z\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "List Orders",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test('Orders list returned', () => {",
+                  "        pm.expect(body.success).to.be.true;",
+                  "        pm.expect(body.data.items).to.be.an('array');",
+                  "        pm.expect(body.data.pagination).to.have.property('page');",
+                  "        pm.expect(body.data.pagination).to.have.property('totalItems');",
+                  "        pm.expect(body.data.pagination).to.have.property('hasNext');",
+                  "    });",
+                  "    if (body.data.items.length > 0) {",
+                  "        pm.collectionVariables.set('orderId', body.data.items[0].id);",
+                  "        pm.environment.set('orderId', body.data.items[0].id);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders?page=1&limit=10&status=&startDate=&endDate=&minTotal=&maxTotal=",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders"],
+              "query": [
+                { "key": "page", "value": "1", "description": "Page number (default: 1)" },
+                { "key": "limit", "value": "10", "description": "Items per page (default: 10, max: 100)" },
+                {
+                  "key": "status",
+                  "value": "",
+                  "description": "PENDING | COMPLETED | CANCELLED",
+                  "disabled": true
+                },
+                {
+                  "key": "startDate",
+                  "value": "",
+                  "description": "ISO 8601 datetime filter",
+                  "disabled": true
+                },
+                {
+                  "key": "endDate",
+                  "value": "",
+                  "description": "ISO 8601 datetime filter",
+                  "disabled": true
+                },
+                {
+                  "key": "minTotal",
+                  "value": "",
+                  "description": "Minimum order total",
+                  "disabled": true
+                },
+                {
+                  "key": "maxTotal",
+                  "value": "",
+                  "description": "Maximum order total",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "List the authenticated user's orders with pagination and optional filters.\n\nOnly returns orders belonging to the current user.\n\n### Query parameters\n| Param | Type | Default | Description |\n|-------|------|---------|-------------|\n| page | integer | 1 | Page number |\n| limit | integer | 10 | Items per page (max 100) |\n| status | enum | — | PENDING, COMPLETED, CANCELLED |\n| startDate | ISO 8601 | — | Filter orders created on/after |\n| endDate | ISO 8601 | — | Filter orders created on/before |\n| minTotal | number | — | Minimum total amount |\n| maxTotal | number | — | Maximum total amount |\n\n### Success — 200 OK\n```json\n{\n  \"success\": true,\n  \"data\": {\n    \"items\": [...],\n    \"pagination\": {\n      \"page\": 1,\n      \"limit\": 10,\n      \"totalItems\": 25,\n      \"totalPages\": 3,\n      \"hasNext\": true,\n      \"hasPrev\": false\n    }\n  }\n}\n```"
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"items\": [\n      {\n        \"id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\",\n        \"status\": \"PENDING\",\n        \"totalAmount\": 99.98,\n        \"items\": [\n          {\n            \"productId\": \"530bbb96-750b-4a77-89e1-9b9f24ce93f5\",\n            \"quantity\": 2,\n            \"priceAtPurchase\": 49.99\n          }\n        ],\n        \"createdAt\": \"2026-06-18T07:00:00.000Z\"\n      }\n    ],\n    \"pagination\": {\n      \"page\": 1,\n      \"limit\": 10,\n      \"totalItems\": 1,\n      \"totalPages\": 1,\n      \"hasNext\": false,\n      \"hasPrev\": false\n    }\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "List Orders (filtered)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders?page=1&limit=10&status=PENDING&minTotal=1&maxTotal=1000",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "10" },
+                { "key": "status", "value": "PENDING" },
+                { "key": "minTotal", "value": "1" },
+                { "key": "maxTotal", "value": "1000" }
+              ]
+            },
+            "description": "Example of filtered order listing — pending orders with total between 1 and 1000."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Order by ID",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test('Order details returned', () => {",
+                  "        pm.expect(body.success).to.be.true;",
+                  "        pm.expect(body.data.id).to.eql(pm.collectionVariables.get('orderId'));",
+                  "        pm.expect(body.data.items).to.be.an('array');",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{orderId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "{{orderId}}"]
+            },
+            "description": "Get a single order by ID. Returns **403** if the order belongs to another user.\n\nRequires `orderId` — set automatically by **Create Order** or **List Orders**."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\",\n    \"userId\": \"5b988d49-cc5b-40ab-b9cb-1c09e047da51\",\n    \"status\": \"PENDING\",\n    \"totalAmount\": 99.98,\n    \"items\": [\n      {\n        \"productId\": \"530bbb96-750b-4a77-89e1-9b9f24ce93f5\",\n        \"quantity\": 2,\n        \"priceAtPurchase\": 49.99\n      }\n    ],\n    \"createdAt\": \"2026-06-18T07:00:00.000Z\"\n  }\n}"
+            },
+            {
+              "name": "404 Not Found",
+              "status": "Not Found",
+              "code": 404,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": false,\n  \"message\": \"Order not found\",\n  \"error\": {\n    \"code\": \"ORD_003\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Update Order Status (Complete)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test('Order marked completed', () => {",
+                  "        pm.expect(body.success).to.be.true;",
+                  "        pm.expect(body.data.status).to.eql('COMPLETED');",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"COMPLETED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{orderId}}/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "{{orderId}}", "status"]
+            },
+            "description": "Transition a **PENDING** order to **COMPLETED**.\n\nOnly `PENDING → COMPLETED` or `PENDING → CANCELLED` transitions are allowed."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\",\n    \"userId\": \"5b988d49-cc5b-40ab-b9cb-1c09e047da51\",\n    \"status\": \"COMPLETED\",\n    \"totalAmount\": 99.98,\n    \"items\": [\n      {\n        \"productId\": \"530bbb96-750b-4a77-89e1-9b9f24ce93f5\",\n        \"quantity\": 2,\n        \"priceAtPurchase\": 49.99\n      }\n    ],\n    \"createdAt\": \"2026-06-18T07:00:00.000Z\"\n  }\n}"
+            },
+            {
+              "name": "400 Invalid Transition",
+              "status": "Bad Request",
+              "code": 400,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": false,\n  \"message\": \"Cannot change order status from COMPLETED\",\n  \"error\": {\n    \"code\": \"ORD_004\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Update Order Status (Cancel)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "const key = pm.variables.replaceIn('{{$guid}}');",
+                  "pm.collectionVariables.set('cancelIdempotencyKey', key);"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test('Order cancelled and stock restored', () => {",
+                  "        pm.expect(body.success).to.be.true;",
+                  "        pm.expect(body.data.status).to.eql('CANCELLED');",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"CANCELLED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{orderId}}/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "{{orderId}}", "status"]
+            },
+            "description": "Cancel a **PENDING** order. Stock quantities are restored automatically.\n\nCreate a fresh order first if the current `orderId` is already COMPLETED."
+          },
+          "response": [
+            {
+              "name": "200 Cancelled",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"id\": \"a1b2c3d4-e5f6-7890-abcd-ef1234567890\",\n    \"userId\": \"5b988d49-cc5b-40ab-b9cb-1c09e047da51\",\n    \"status\": \"CANCELLED\",\n    \"totalAmount\": 99.98,\n    \"items\": [\n      {\n        \"productId\": \"530bbb96-750b-4a77-89e1-9b9f24ce93f5\",\n        \"quantity\": 2,\n        \"priceAtPurchase\": 49.99\n      }\n    ],\n    \"createdAt\": \"2026-06-18T07:00:00.000Z\"\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Error Cases",
+      "description": "Negative test scenarios for order endpoints.",
+      "item": [
+        {
+          "name": "Create Order — Missing Idempotency Key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Returns 400 for missing idempotency key', () => {",
+                  "    pm.response.to.have.status(400);",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.error.code).to.eql('ORD_008');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": \"{{productId}}\",\n      \"quantity\": 1\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders"]
+            },
+            "description": "Expects **400** with error code `ORD_008` when `x-idempotency-key` header is omitted."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Order — Insufficient Stock",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "pm.collectionVariables.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Returns 409 for insufficient stock', () => {",
+                  "    pm.response.to.have.status(409);",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.error.code).to.eql('ORD_001');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-idempotency-key",
+                "value": "{{idempotencyKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": \"{{productId}}\",\n      \"quantity\": 99999\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders"]
+            },
+            "description": "Expects **409** with error code `ORD_001` when requested quantity exceeds available stock."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Order — Unauthorized",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Returns 401 without token', () => {",
+                  "    pm.response.to.have.status(401);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-idempotency-key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": \"{{productId}}\",\n      \"quantity\": 1\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders"]
+            },
+            "description": "Expects **401** when no Bearer token is provided."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Order — Not Found",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Returns 404 for unknown order', () => {",
+                  "    pm.response.to.have.status(404);",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.error.code).to.eql('ORD_003');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/00000000-0000-0000-0000-000000000000",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "00000000-0000-0000-0000-000000000000"]
+            },
+            "description": "Expects **404** with error code `ORD_003` for a non-existent order ID."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Order — Validation Error (empty items)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "pm.collectionVariables.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Returns 400 for empty items', () => {",
+                  "    pm.response.to.have.status(400);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-idempotency-key",
+                "value": "{{idempotencyKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders"]
+            },
+            "description": "Expects **400** when `items` array is empty."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

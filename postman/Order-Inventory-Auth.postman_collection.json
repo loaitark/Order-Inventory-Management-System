@@ -1,0 +1,361 @@
+{
+  "info": {
+    "_postman_id": "a1b2c3d4-auth-order-inventory",
+    "name": "Order & Inventory — Auth API",
+    "description": "JWT authentication endpoints for the Order & Inventory Management System.\n\n## Base URL\nDefault: `http://localhost:3000`\n\n## Authentication flow\n1. **Register** or **Login** — saves `accessToken` and `refreshToken` to collection variables automatically.\n2. **Get Current User** — uses `accessToken` via Bearer auth.\n3. **Refresh Token** — exchanges `refreshToken` for a new `accessToken`.\n4. **Logout** — revokes the `refreshToken`.\n\n## Password rules (register)\n- Minimum 8 characters\n- At least one uppercase letter\n- At least one lowercase letter\n- At least one number\n- At least one special character\n\n## Rate limits\n| Endpoint | Limit |\n|----------|-------|\n| POST /api/auth/register | 10 requests / hour / IP |\n| POST /api/auth/login | 5 requests / minute / IP |\n| POST /api/auth/refresh | 30 requests / minute / IP |\n\n## Auth error codes\n| Code | Description |\n|------|-------------|\n| AUTH_001 | Invalid credentials |\n| AUTH_002 | Token expired |\n| AUTH_003 | Invalid token format |\n| AUTH_004 | Email already exists |\n| AUTH_005 | User not found |\n| AUTH_006 | Password mismatch |\n| AUTH_007 | Refresh token invalid |\n| AUTH_008 | Unauthorized access |\n| AUTH_009 | Missing authorization header |",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000",
+      "type": "string"
+    },
+    {
+      "key": "accessToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "refreshToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "userEmail",
+      "value": "user@example.com",
+      "type": "string"
+    },
+    {
+      "key": "userPassword",
+      "value": "Password1!",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "description": "User registration, login, token refresh, logout, and profile.",
+      "item": [
+        {
+          "name": "Register",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.collectionVariables.set('accessToken', body.accessToken);",
+                  "    pm.collectionVariables.set('refreshToken', body.refreshToken);",
+                  "    pm.collectionVariables.set('userEmail', body.user.email);",
+                  "    pm.test('Registration successful', () => {",
+                  "        pm.expect(body.success).to.be.true;",
+                  "        pm.expect(body.user.email).to.be.a('string');",
+                  "        pm.expect(body.accessToken).to.be.a('string');",
+                  "        pm.expect(body.refreshToken).to.be.a('string');",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"{{userPassword}}\",\n  \"confirmPassword\": \"{{userPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "register"]
+            },
+            "description": "Register a new user account.\n\n### Request body\n| Field | Type | Required | Rules |\n|-------|------|----------|-------|\n| email | string | Yes | Valid email, max 255 chars |\n| password | string | Yes | Min 8 chars, uppercase, lowercase, number, special char |\n| confirmPassword | string | Yes | Must match password |\n\n### Success — 201 Created\n```json\n{\n  \"success\": true,\n  \"user\": {\n    \"id\": \"uuid\",\n    \"email\": \"user@example.com\",\n    \"createdAt\": \"2026-06-17T00:00:00.000Z\"\n  },\n  \"accessToken\": \"eyJ...\",\n  \"refreshToken\": \"eyJ...\"\n}\n```\n\n### Errors\n- **400** — Validation failed\n- **409** — Email already exists (`AUTH_004`)\n- **429** — Rate limit exceeded (10/hour)\n- **500** — Server error"
+          },
+          "response": [
+            {
+              "name": "201 Created",
+              "status": "Created",
+              "code": 201,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"user\": {\n    \"id\": \"9b2c542b-2870-40d1-ace0-5159c9a145ba\",\n    \"email\": \"user@example.com\",\n    \"createdAt\": \"2026-06-17T00:00:00.000Z\"\n  },\n  \"accessToken\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...\",\n  \"refreshToken\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...\"\n}"
+            },
+            {
+              "name": "400 Validation Error",
+              "status": "Bad Request",
+              "code": 400,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": false,\n  \"error\": {\n    \"message\": \"Validation failed\",\n    \"code\": \"ValidationError\",\n    \"statusCode\": 400,\n    \"details\": {\n      \"password\": [\"Must contain uppercase letter\"]\n    }\n  }\n}"
+            },
+            {
+              "name": "409 Email Already Exists",
+              "status": "Conflict",
+              "code": 409,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": false,\n  \"message\": \"Email already exists\",\n  \"error\": {\n    \"code\": \"AUTH_004\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.collectionVariables.set('accessToken', body.accessToken);",
+                  "    pm.collectionVariables.set('refreshToken', body.refreshToken);",
+                  "    pm.test('Login successful', () => {",
+                  "        pm.expect(body.success).to.be.true;",
+                  "        pm.expect(body.user.email).to.be.a('string');",
+                  "        pm.expect(body.accessToken).to.be.a('string');",
+                  "        pm.expect(body.refreshToken).to.be.a('string');",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"{{userPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "login"]
+            },
+            "description": "Authenticate an existing user and receive JWT tokens.\n\n### Request body\n| Field | Type | Required |\n|-------|------|----------|\n| email | string | Yes |\n| password | string | Yes |\n\n### Success — 200 OK\n```json\n{\n  \"success\": true,\n  \"user\": {\n    \"id\": \"uuid\",\n    \"email\": \"user@example.com\"\n  },\n  \"accessToken\": \"eyJ...\",\n  \"refreshToken\": \"eyJ...\"\n}\n```\n\n### Errors\n- **400** — Validation failed\n- **401** — Invalid credentials (`AUTH_001`)\n- **429** — Rate limit exceeded (5/minute)\n- **500** — Server error"
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"user\": {\n    \"id\": \"9b2c542b-2870-40d1-ace0-5159c9a145ba\",\n    \"email\": \"user@example.com\"\n  },\n  \"accessToken\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...\",\n  \"refreshToken\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...\"\n}"
+            },
+            {
+              "name": "401 Invalid Credentials",
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": false,\n  \"message\": \"Invalid credentials\",\n  \"error\": {\n    \"code\": \"AUTH_001\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Refresh Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.collectionVariables.set('accessToken', body.accessToken);",
+                  "    pm.test('Token refreshed', () => {",
+                  "        pm.expect(body.success).to.be.true;",
+                  "        pm.expect(body.accessToken).to.be.a('string');",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/refresh",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "refresh"]
+            },
+            "description": "Issue a new access token using a valid refresh token.\n\nAccess tokens expire after **15 minutes**. Use this endpoint to obtain a new one without re-logging in.\n\n### Request body\n| Field | Type | Required |\n|-------|------|----------|\n| refreshToken | string | Yes |\n\n### Success — 200 OK\n```json\n{\n  \"success\": true,\n  \"accessToken\": \"eyJ...\"\n}\n```\n\n### Errors\n- **400** — Validation failed\n- **401** — Invalid or expired refresh token (`AUTH_007`)\n- **429** — Rate limit exceeded (30/minute)\n- **500** — Server error"
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"accessToken\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...\"\n}"
+            },
+            {
+              "name": "401 Invalid Refresh Token",
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": false,\n  \"message\": \"Invalid or expired refresh token\",\n  \"error\": {\n    \"code\": \"AUTH_007\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/logout",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "logout"]
+            },
+            "description": "Logout the current user by revoking the refresh token.\n\nThe `refreshToken` field is **optional**. When provided, the token is marked as revoked in the database.\n\n### Request body\n| Field | Type | Required |\n|-------|------|----------|\n| refreshToken | string | No |\n\n### Success — 200 OK\n```json\n{\n  \"success\": true,\n  \"message\": \"Logged out successfully\"\n}\n```\n\n### Errors\n- **400** — Validation failed\n- **500** — Server error"
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Logged out successfully\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get Current User (Me)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test('Profile retrieved', () => {",
+                  "        pm.expect(body.success).to.be.true;",
+                  "        pm.expect(body.user.id).to.be.a('string');",
+                  "        pm.expect(body.user.email).to.be.a('string');",
+                  "        pm.expect(body.user.createdAt).to.be.a('string');",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/me",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "me"]
+            },
+            "description": "Get the authenticated user's profile.\n\nRequires a valid **access token** in the Authorization header.\n\n### Headers\n| Header | Value |\n|--------|-------|\n| Authorization | Bearer `<access_token>` |\n\n### Success — 200 OK\n```json\n{\n  \"success\": true,\n  \"user\": {\n    \"id\": \"uuid\",\n    \"email\": \"user@example.com\",\n    \"createdAt\": \"2026-06-17T00:00:00.000Z\"\n  }\n}\n```\n\n### Errors\n- **401** — Missing or invalid token (`AUTH_009`, `AUTH_003`)\n- **403** — Token expired (`AUTH_002`)\n- **500** — Server error"
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"user\": {\n    \"id\": \"9b2c542b-2870-40d1-ace0-5159c9a145ba\",\n    \"email\": \"user@example.com\",\n    \"createdAt\": \"2026-06-17T00:00:00.000Z\"\n  }\n}"
+            },
+            {
+              "name": "401 Missing Token",
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": false,\n  \"message\": \"Missing authorization header\",\n  \"error\": {\n    \"code\": \"AUTH_009\"\n  }\n}"
+            },
+            {
+              "name": "403 Token Expired",
+              "status": "Forbidden",
+              "code": 403,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": false,\n  \"message\": \"Token expired\",\n  \"error\": {\n    \"code\": \"AUTH_002\"\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Health (reference)",
+      "description": "Infrastructure health checks (no auth required).",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            },
+            "description": "Check overall service health (database + RabbitMQ)."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

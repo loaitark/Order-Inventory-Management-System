@@ -1,0 +1,15 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+const express_1 = require("express");
+const validate_middleware_1 = require("../../middleware/validate.middleware");
+const auth_middleware_1 = require("../auth/middleware/auth.middleware");
+const idempotency_middleware_1 = require("../common/middleware/idempotency.middleware");
+const rate_limiter_middleware_1 = require("../common/middleware/rate-limiter.middleware");
+const order_controller_1 = require("./controllers/order.controller");
+const order_validation_1 = require("./validations/order.validation");
+const orderRouter = (0, express_1.Router)();
+orderRouter.post('/api/orders', auth_middleware_1.authGuard, rate_limiter_middleware_1.orderCreateRateLimiter, idempotency_middleware_1.idempotencyMiddleware, (0, validate_middleware_1.validate)(order_validation_1.createOrderSchema), order_controller_1.orderController.create.bind(order_controller_1.orderController));
+orderRouter.get('/api/orders', auth_middleware_1.authGuard, (0, validate_middleware_1.validate)(order_validation_1.orderFiltersSchema, 'query'), order_controller_1.orderController.list.bind(order_controller_1.orderController));
+orderRouter.get('/api/orders/:id', auth_middleware_1.authGuard, (0, validate_middleware_1.validate)(order_validation_1.orderIdParamSchema, 'params'), order_controller_1.orderController.getById.bind(order_controller_1.orderController));
+orderRouter.patch('/api/orders/:id/status', auth_middleware_1.authGuard, (0, validate_middleware_1.validate)(order_validation_1.orderIdParamSchema, 'params'), (0, validate_middleware_1.validate)(order_validation_1.updateOrderStatusSchema), order_controller_1.orderController.updateStatus.bind(order_controller_1.orderController));
+exports.default = orderRouter;
